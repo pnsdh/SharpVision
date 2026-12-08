@@ -1,137 +1,87 @@
-using System.Runtime.Versioning;
-using System.Text.RegularExpressions;
-using Microsoft.Win32;
+using SharpVision.Cli.GamePaths;
 
 namespace SharpVision.Cli;
 
-/// Auto-detects installed FFXIV clients (global/Steam/Korean/Chinese/Taiwan) and
-/// resolves each to its sqpack folder, for the interactive picker. The region and
-/// languages are read from each client's real data later (see InteractiveMenu), so
-/// only the sqpack paths are returned here. See the memory note "FFXIV client
-/// install paths" for the rationale behind each source.
+/// A detected client: its sqpack folder and the sources that pointed to it.
+public sealed record DetectedInstall(string SqpackPath, IReadOnlyList<string> Sources);
+
+/// Auto-detects installed FFXIV clients (global/Steam/Korean/Chinese/Taiwan) for the
+/// interactive picker by asking every IGamePathSource, then normalizing each candidate
+/// to a real sqpack folder and merging duplicates. The region and languages are read
+/// from each client's real data later (see InteractiveMenu), so only paths are returned
+/// here. See the memory note "FFXIV client install paths" for each source's rationale.
 public static class GamePathFinder
 {
-    /// Distinct sqpack folder paths of detected installs.
-    public static List<string> Find()
+    // Order is priority: the picker lists installs in the order they are first found,
+    // so the most specific signals (what is running, what a launcher is set to) come
+    // before broad guesses. Add new sources here.
+    private static readonly IGamePathSource[] Sources =
     {
-        var found = new List<string>();
+        new LastUsedSource(),
+        new RunningGameSource(),
+        new XivLauncherSource(),
+        new XivOnMacSource(),
+        new SteamSource(),
+        new UninstallRegistrySource(),
+        new DefaultLocationSource(),
+    };
 
-        void Add(string installRoot)
-        {
-            if (string.IsNullOrWhiteSpace(installRoot))
-                return;
-            var sqpack = Path.Combine(installRoot, "game", "sqpack");
-            if (Directory.Exists(sqpack) && !found.Any(f => PathEquals(f, sqpack)))
-                found.Add(sqpack);
-        }
-
-        if (OperatingSystem.IsWindows())
-        {
-            foreach (var root in RegistryInstalls())
-                Add(root);
-            foreach (var root in SteamCommonDirs())
-                Add(root);
-        }
-
-        foreach (var root in DefaultRoots())
-            Add(root);
-
-        return found;
-    }
-
-    // The game keeps no dedicated install-path key, so we scan the Windows uninstall
-    // entries for any "FINAL FANTASY XIV" install and take its InstallLocation.
-    [SupportedOSPlatform("windows")]
-    private static IEnumerable<string> RegistryInstalls()
+    public static List<DetectedInstall> Find()
     {
-        var locations = new (RegistryKey Hive, string Path)[]
-        {
-            (Registry.LocalMachine, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
-            (Registry.LocalMachine, @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
-            (Registry.CurrentUser,  @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
-        };
+        var found = new List<(string Path, List<string> Sources)>();
 
-        foreach (var (hive, path) in locations)
+        foreach (var source in Sources)
         {
-            using var key = hive.OpenSubKey(path);
-            if (key == null)
-                continue;
-
-            foreach (var subName in key.GetSubKeyNames())
+            List<string> candidates;
+            try
             {
-                using var sub = key.OpenSubKey(subName);
-                if (sub?.GetValue("DisplayName") is not string name
-                    || sub.GetValue("InstallLocation") is not string loc
-                    || loc.Length == 0
-                    || !name.Contains("FINAL FANTASY XIV", StringComparison.OrdinalIgnoreCase))
-                    continue;
+                candidates = source.FindCandidates().ToList();
+            }
+            catch (Exception)
+            {
+                // Detection is best-effort: a source that breaks (odd registry, corrupt
+                // config) must not stop the others, and the user can still type a path.
+                continue;
+            }
 
-                yield return loc;
+            foreach (var candidate in candidates)
+            {
+                if (ToSqpack(candidate) is not { } sqpack)
+                    continue;
+                int i = found.FindIndex(f => PathEquals(f.Path, sqpack));
+                if (i < 0)
+                    found.Add((sqpack, new List<string> { source.Name }));
+                else if (!found[i].Sources.Contains(source.Name))
+                    found[i].Sources.Add(source.Name);
             }
         }
+
+        return found.Select(f => new DetectedInstall(f.Path, f.Sources)).ToList();
     }
 
-    [SupportedOSPlatform("windows")]
-    private static IEnumerable<string> SteamCommonDirs()
+    /// Accepts an install root, its "game" folder or the sqpack folder itself, and returns
+    /// the sqpack folder if it looks like a real one (has the base "ffxiv" repository).
+    /// Shared by detection, the CLI path argument and the menu's manual entry.
+    public static string? ToSqpack(string? path)
     {
-        string? steam = Registry.CurrentUser.OpenSubKey(@"SOFTWARE\Valve\Steam")?.GetValue("SteamPath") as string
-            ?? Registry.LocalMachine.OpenSubKey(@"SOFTWARE\WOW6432Node\Valve\Steam")?.GetValue("InstallPath") as string;
-        if (string.IsNullOrEmpty(steam))
-            yield break;
-
-        var libraries = new List<string> { steam };
-
-        // libraryfolders.vdf lists additional Steam library drives.
-        var vdf = Path.Combine(steam, "steamapps", "libraryfolders.vdf");
-        if (File.Exists(vdf))
+        if (string.IsNullOrWhiteSpace(path))
+            return null;
+        try
         {
-            foreach (Match m in Regex.Matches(File.ReadAllText(vdf), "\"path\"\\s*\"([^\"]+)\""))
-                libraries.Add(m.Groups[1].Value.Replace(@"\\", @"\"));
+            path = Path.GetFullPath(Environment.ExpandEnvironmentVariables(path.Trim().Trim('"')));
+        }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return null;
         }
 
-        foreach (var lib in libraries)
+        foreach (var dir in new[] { path, Path.Combine(path, "sqpack"), Path.Combine(path, "game", "sqpack") })
         {
-            yield return Path.Combine(lib, "steamapps", "common", "FINAL FANTASY XIV Online");
-            yield return Path.Combine(lib, "steamapps", "common", "FINAL FANTASY XIV - A Realm Reborn");
+            if (string.Equals(Path.GetFileName(Path.TrimEndingDirectorySeparator(dir)), "sqpack", StringComparison.OrdinalIgnoreCase)
+                && Directory.Exists(Path.Combine(dir, "ffxiv")))
+                return Path.TrimEndingDirectorySeparator(dir);
         }
-    }
-
-    private static IEnumerable<string> DefaultRoots()
-    {
-        // Roots to scan for standard install subpaths: both Program Files (most
-        // clients use (x86), but the Taiwan client uses 64-bit), plus each fixed
-        // drive's root since the game is often installed outside Program Files
-        // (e.g. D:\SquareEnix\..., D:\FINAL FANTASY XIV - KOREA).
-        var roots = new List<string>
-        {
-            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
-            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-        };
-        if (OperatingSystem.IsWindows())
-            foreach (var drive in DriveInfo.GetDrives())
-                if (drive.DriveType == DriveType.Fixed && drive.IsReady)
-                    roots.Add(drive.RootDirectory.FullName);
-
-        string[][] windowsInstalls =
-        {
-            new[] { "SquareEnix", "FINAL FANTASY XIV - A Realm Reborn" },             // Global
-            new[] { "Steam", "steamapps", "common", "FINAL FANTASY XIV Online" },     // Global (Steam)
-            new[] { "Steam", "steamapps", "common", "FINAL FANTASY XIV - A Realm Reborn" },
-            new[] { "FINAL FANTASY XIV - KOREA" },                                    // Korean
-            new[] { "SNDA", "FFXIV" },                                                // Simplified Chinese
-            new[] { "USERJOY GAMES", "FINAL FANTASY XIV TC" },                        // Traditional Chinese (Taiwan)
-        };
-        foreach (var root in roots.Where(r => r.Length > 0).Distinct())
-            foreach (var parts in windowsInstalls)
-                yield return Path.Combine(new[] { root }.Concat(parts).ToArray());
-
-        string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        if (home.Length > 0)
-        {
-            yield return Path.Combine(home, "Library", "Application Support", "FINAL FANTASY XIV");                  // macOS
-            yield return Path.Combine(home, ".steam", "steam", "steamapps", "common", "FINAL FANTASY XIV Online");  // Linux (Steam)
-            yield return Path.Combine(home, ".xlcore", "ffxiv");                                                    // Linux (XLCore)
-        }
+        return null;
     }
 
     private static bool PathEquals(string a, string b) =>

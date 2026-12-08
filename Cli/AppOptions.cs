@@ -119,9 +119,22 @@ public sealed class AppOptions
 
         string? command = tokens.Count > 0 ? tokens[0] : null;
 
-        // No command -> interactive menu (carry any explicit path as a preset).
+        // `auto` / `auto:<region>` stands in for a path (see AutoPath); a real folder
+        // that happens to be named "auto" still wins.
+        bool autoPath = pathArg != null && AutoPath.IsAutoSpec(pathArg) && !Directory.Exists(pathArg);
+
+        // No command -> interactive menu (carry any explicit path as a preset). Plain
+        // `auto` is what the menu does anyway; `auto:<region>` presets that client.
         if (command == null)
         {
+            if (autoPath && pathArg!.Equals("auto", StringComparison.OrdinalIgnoreCase))
+                pathArg = null;
+            else if (autoPath)
+            {
+                if (AutoPath.Resolve(pathArg!) is not { } preset)
+                    return ParseResult.Error;
+                pathArg = preset.Path;
+            }
             options.SqpackPath = pathArg ?? string.Empty;
             return ParseResult.Menu;
         }
@@ -131,12 +144,21 @@ public sealed class AppOptions
         if (command.Equals("diff", StringComparison.OrdinalIgnoreCase))
             return ParseDiff(tokens, options);
 
-        // A non-interactive command requires an explicit sqpack path.
+        if (autoPath)
+        {
+            if (AutoPath.Resolve(pathArg!) is not { } resolved)
+                return ParseResult.Error;
+            pathArg = resolved.Path;
+            options.LanguageProbe = resolved.Probe;
+        }
+
+        // A non-interactive command requires a sqpack path (explicit or `auto`).
         if (string.IsNullOrWhiteSpace(pathArg))
         {
             Style.Error("No sqpack path provided.");
             Console.WriteLine("Pass the sqpack folder as the first argument, e.g.:");
             Console.WriteLine("  SharpVision \"C:\\...\\game\\sqpack\" full");
+            Console.WriteLine("  SharpVision auto full          (auto-detect; auto:korean etc. to pick a region)");
             Console.WriteLine("Or run with no command for the interactive menu (auto-detects installations).");
             return ParseResult.Error;
         }
@@ -320,7 +342,9 @@ public sealed class AppOptions
     {
         Style.Heading("Usage: SharpVision <sqpackPath> <command> [options]");
         Console.WriteLine("  Run with no arguments for the interactive menu (auto-detects installations).");
-        Console.WriteLine("  sqpackPath is required for non-interactive commands.");
+        Console.WriteLine("  sqpackPath is required for non-interactive commands. Instead of a path, give");
+        Console.WriteLine("  auto (first detected install, last used first) or auto:<region> to pick a client:");
+        Console.WriteLine($"  {string.Join(", ", Region.KnownSlugs.Select(r => "auto:" + r))}.");
         Console.WriteLine();
         Style.Heading("Commands:");
         Console.WriteLine("  full       Extract everything (csv + maps + loading + all icons + sound).");

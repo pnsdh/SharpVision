@@ -59,7 +59,7 @@ dotnet publish -c Release -r win-x64 --self-contained \
 SharpVision.exe
 ```
 
-먼저 **무엇을 할지**(게임 클라이언트에서 추출 / 추출해 둔 두 출력 비교(diff))를 묻습니다. 추출을 고르면, 설치된 FFXIV 클라이언트를 자동으로 찾아(레지스트리 + Steam 라이브러리 + 기본 설치 폴더) 선택지로 보여줍니다. 이때 각 설치의 **실제 데이터를 읽어 지역·언어를 표시**합니다(폴더 이름 추측이 아니라 클라이언트가 실제로 담고 있는 언어 기준 — 설치당 sqpack 인덱스 1회 로드, ~1초). 탐지 결과가 없으면 경로를 직접 입력할 수 있습니다. 이어서 추출 대상(전체/CSV/아이콘/맵/로딩/음원), 언어(시트 추출 + 글로벌 클라이언트일 때만 — 한국어·중국어(간체/번체) 클라는 언어가 하나뿐이라 묻지 않고 자동 선택), 아이콘 범위·해상도, 덮어쓰기 여부를 묻고 실행합니다. 선택한 설치의 로드 결과는 그대로 추출 단계에 재사용되어 중복 로드가 없습니다.
+먼저 **무엇을 할지**(게임 클라이언트에서 추출 / 추출해 둔 두 출력 비교(diff))를 묻습니다. 추출을 고르면, 설치된 FFXIV 클라이언트를 자동으로 찾아 선택지로 보여줍니다. 탐지 순서는 마지막으로 선택한 설치 → 실행 중인 게임 → XIVLauncher 설정(`%APPDATA%\XIVLauncher*\launcherConfigV3.json`, XIVLauncher.Core `~/.xlcore/launcher.ini`) → XIV on Mac → Steam 라이브러리(앱 매니페스트) → 레지스트리(설치된 앱) → 기본 설치 폴더이며, 각 항목 옆에 어디서 찾았는지가 표시됩니다. 선택한 설치는 `%APPDATA%\SharpVision\last-sqpack.txt`에 기억되어 다음 실행 때 맨 위에 나오고 Enter만 눌러도 선택됩니다. 새 런처를 지원하려면 `Cli/GamePaths/`에 `IGamePathSource` 구현을 하나 추가하면 됩니다. 이때 각 설치의 **실제 데이터를 읽어 지역·언어를 표시**합니다(폴더 이름 추측이 아니라 클라이언트가 실제로 담고 있는 언어 기준 — 설치당 sqpack 인덱스 1회 로드, ~1초). 탐지 결과가 없으면 경로를 직접 입력할 수 있습니다. 이어서 추출 대상(전체/CSV/아이콘/맵/로딩/음원), 언어(시트 추출 + 글로벌 클라이언트일 때만 — 한국어·중국어(간체/번체) 클라는 언어가 하나뿐이라 묻지 않고 자동 선택), 아이콘 범위·해상도, 덮어쓰기 여부를 묻고 실행합니다. 선택한 설치의 로드 결과는 그대로 추출 단계에 재사용되어 중복 로드가 없습니다.
 
 ```text
 Detecting FFXIV installations...
@@ -88,7 +88,7 @@ Overwrite existing files? (y/N)>
 SharpVision.exe <sqpackPath> <command> [options]
 ```
 
-`sqpackPath`(FFXIV `sqpack` 폴더 경로)는 **필수**입니다.
+`sqpackPath`(FFXIV `sqpack` 폴더 경로)는 **필수**입니다. 경로 대신 `auto`를 주면 대화형 메뉴와 같은 방식으로 자동 탐지한 첫 번째 설치(마지막으로 선택한 설치 우선)를 쓰고, `auto:<지역>`(`auto:global`, `auto:korean`, `auto:simplified-chinese`, `auto:traditional-chinese`)을 주면 그 지역 클라이언트를 골라 씁니다(예: `SharpVision.exe auto:korean csv`).
 
 > 개발 중에는 빌드 없이 `dotnet run -- <sqpackPath> <command> [options]`로도 실행할 수 있습니다(프로젝트 폴더 안에서, 인자 앞에 `--` 필요).
 

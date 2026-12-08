@@ -113,9 +113,9 @@ class Program
         Output.Configure(Region.Slug(codes), GameVersion.BaseVersion(primary.Gd));
 
         // The interactive menu already shows the client version + languages right
-        // after the install is picked (it carries a probe). For the CLI path (no
-        // probe), show it here once the client is loaded.
-        if (options.LanguageProbe == null)
+        // after the install is picked (it carries a probe). For the CLI path (which
+        // carries a probe only from `auto:<region>`), show it here once loaded.
+        if (options.LanguageProbe == null || !options.Interactive)
             ClientInfo.Print(primary.Gd, codes);
 
         // csv --sheets: check the names against the client's sheet list before writing

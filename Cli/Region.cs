@@ -23,4 +23,9 @@ public static class Region
     /// Filesystem-friendly slug for the output folder, e.g. "simplified-chinese".
     public static string Slug(IReadOnlyList<string> codes) =>
         Name(codes).ToLowerInvariant().Replace(' ', '-');
+
+    /// Slugs of every known region (e.g. for `auto:<region>`), derived from Name so
+    /// they cannot drift from the output-folder names.
+    public static IReadOnlyList<string> KnownSlugs { get; } =
+        new[] { new[] { "ja", "en" }, new[] { "ko" }, new[] { "chs" }, new[] { "cht" } }.Select(Slug).ToArray();
 }

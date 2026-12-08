@@ -1,3 +1,4 @@
+using SharpVision.Cli.GamePaths;
 using SharpVision.Export;
 
 namespace SharpVision.Cli;
@@ -45,6 +46,9 @@ public static class InteractiveMenu
             }
             (sqpack, probe) = resolved.Value;
         }
+
+        // Remember the pick: next time it is listed first and is the Enter default.
+        LastUsedPath.Save(sqpack);
 
         // Report the picked client's version + languages right after selection.
         if (probe != null)
@@ -156,7 +160,8 @@ public static class InteractiveMenu
     private static (string Path, LanguageDetection.Probe? Probe)? ChooseSqpack()
     {
         Console.WriteLine("Detecting FFXIV installations...");
-        var candidates = GamePathFinder.Find(); // already de-duplicated by path
+        var installs = GamePathFinder.Find(); // already de-duplicated by path
+        var candidates = installs.Select(i => i.SqpackPath).ToList();
 
         if (candidates.Count == 0)
         {
@@ -179,13 +184,18 @@ public static class InteractiveMenu
             string region = probes[i] != null ? RegionDisplay(probes[i]!.Codes) : "???";
             Console.Write("  ");
             Style.Write($"{i + 1})", ConsoleColor.Cyan);
-            Console.WriteLine($" {region,-26} {candidates[i]}");
+            Console.Write($" {region,-26} {candidates[i]}");
+            // Where it was found (launcher config, Steam, ...), so the user can tell
+            // which install is which when several are listed.
+            Style.Hint($"  ({string.Join(", ", installs[i].Sources)})");
         }
         Console.Write("  ");
         Style.Write($"{candidates.Count + 1})", ConsoleColor.Cyan);
         Console.WriteLine(" Enter a path manually");
 
-        int choice = AskNumber("> ", 1, candidates.Count + 1);
+        // The last-used install (listed first when still present) is the Enter default.
+        bool hasLast = installs[0].Sources.Contains(LastUsedSource.SourceName);
+        int choice = AskNumber(hasLast ? "> (Enter = 1) " : "> ", 1, candidates.Count + 1, hasLast ? 1 : null);
         if (choice == candidates.Count + 1)
             return Manual();
         return (candidates[choice - 1], probes[choice - 1]);
