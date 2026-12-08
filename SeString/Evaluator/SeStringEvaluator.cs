@@ -65,7 +65,7 @@ public static class SeStringEvaluator
             case MacroCode.IfPcName: IfPcName(args, state); break;
             case MacroCode.IfSelf: IfSelf(args, state); break;
             case MacroCode.NewLine: state.Writer.WriteStr("\n"); break;
-            case (MacroCode)0x17: state.Writer.WriteStr("\n"); break; // Key (page separator)
+            case MacroCode.Key: state.Writer.WriteStr("\n"); break; // page separator
             case MacroCode.Color: HandleColor(ColorUsage.Foreground, args, state); break;
             case MacroCode.EdgeColor: HandleColor(ColorUsage.Edge, args, state); break;
             case MacroCode.ShadowColor: HandleColor(ColorUsage.Shadow, args, state); break;
@@ -86,7 +86,7 @@ public static class SeStringEvaluator
             case MacroCode.HeadAll: HeadAll(args, state); break;
             case MacroCode.Lower: Lower(args, state); break;
             case MacroCode.LowerHead: LowerHead(args, state); break;
-            case (MacroCode)0x2C: Split(args, state); break; // Split (not named in older Lumina enums)
+            case MacroCode.Split: Split(args, state); break;
             case MacroCode.ColorType: HandleColorType(ColorUsage.Foreground, args, state); break;
             case MacroCode.EdgeColorType: HandleColorType(ColorUsage.Edge, args, state); break;
             case MacroCode.Ruby: Ruby(args, state); break;
@@ -126,10 +126,9 @@ public static class SeStringEvaluator
         if (expression.TryGetString(out var ses))
             return EvaluateSeString(ses, state);
 
-        if (expression.TryGetParameterExpression(out byte paramType, out var operand))
+        if (expression.TryGetParameterExpression(out var paramType, out var operand))
         {
-            var et = (ExpressionType)paramType;
-            return et switch
+            return paramType switch
             {
                 ExpressionType.LocalNumber => U32Param(state.Input.LocalParameter(EvaluateExpression(operand, state).ToU32())),
                 ExpressionType.GlobalNumber => U32Param(state.Input.GlobalParameter(EvaluateExpression(operand, state).ToU32())),
@@ -139,12 +138,11 @@ public static class SeStringEvaluator
             };
         }
 
-        if (expression.TryGetBinaryExpression(out byte binType, out var left, out var right))
+        if (expression.TryGetBinaryExpression(out var binType, out var left, out var right))
         {
-            var et = (ExpressionType)binType;
             var l = EvaluateExpression(left, state);
             var r = EvaluateExpression(right, state);
-            return et switch
+            return binType switch
             {
                 ExpressionType.GreaterThanOrEqualTo => Cmp((a, b) => a >= b, l, r),
                 ExpressionType.GreaterThan => Cmp((a, b) => a > b, l, r),
@@ -156,10 +154,9 @@ public static class SeStringEvaluator
             };
         }
 
-        if (expression.TryGetPlaceholderExpression(out byte phType))
+        if (expression.TryGetPlaceholderExpression(out var phType))
         {
-            var et = (ExpressionType)phType;
-            return et switch
+            return phType switch
             {
                 ExpressionType.Millisecond => Time(dt => (uint)dt.Millisecond, state),
                 ExpressionType.Second => Time(dt => (uint)dt.Second, state),
@@ -285,7 +282,7 @@ public static class SeStringEvaluator
         if (!args.TryNext(out var expr))
             return;
         // StackColor represents an immediate pop for this usage.
-        if (expr.TryGetPlaceholderExpression(out byte ph) && (ExpressionType)ph == ExpressionType.StackColor)
+        if (expr.TryGetPlaceholderExpression(out var ph) && ph == ExpressionType.StackColor)
         {
             state.Writer.PopColor(usage);
             return;

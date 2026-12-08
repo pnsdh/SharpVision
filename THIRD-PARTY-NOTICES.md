@@ -13,7 +13,7 @@ licenses below cover the *software*, not the game data it extracts.
 
 ## Lumina
 
-- Source: <https://github.com/NotAdam/Lumina> (NuGet package `Lumina` 7.5.0)
+- Source: <https://github.com/NotAdam/Lumina> (NuGet package `Lumina` 8.0.1)
 - Used as: runtime dependency (sqpack reading, file extraction)
 - License: DO WHAT THE FUCK YOU WANT TO PUBLIC LICENSE (WTFPL), Version 2
 

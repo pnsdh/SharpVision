@@ -105,7 +105,7 @@ public static class SoundExporter
         foreach (var row in sheet)
         {
             var value = fileProperty.GetValue(row);
-            string path = value == null ? string.Empty : ((ReadOnlySeString)value).ExtractText();
+            string path = value == null ? string.Empty : ((ReadOnlySeString)value).ToString();
             if (string.IsNullOrEmpty(path) || !path.EndsWith(".scd", StringComparison.OrdinalIgnoreCase))
                 continue;
             if (seen.Add(path) && lumina.FileExists(path))

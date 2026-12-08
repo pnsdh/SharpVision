@@ -13,7 +13,7 @@
 
     <!-- Base Lumina (sqpack reader) package version. Single source of truth: used by
          the PackageReference below and shown in the startup banner (GenerateBuildInfo). -->
-    <LuminaVersion>7.7.2</LuminaVersion>
+    <LuminaVersion>8.0.1</LuminaVersion>
 
     <!-- Which EXDSchema the generated sheet types are built from.
            latest - external/EXDSchema, our own submodule on xivdev/EXDSchema's "latest"

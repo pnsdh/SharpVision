@@ -65,9 +65,9 @@ re-synced when ironworks updates.
 ironworks parses SeStrings itself; we instead read Lumina's `ReadOnlySeString`.
 The adapter points:
 
-- Macro dispatch is on Lumina `MacroCode`. **`Split` (0x2C)** and **`Key`
-  (0x17)** are matched by numeric byte (`(MacroCode)0x2C` / `0x17`) because older
-  Lumina enums don't name them. ironworks byte values live in `macro_kind.rs` —
+- Macro dispatch is on Lumina `MacroCode`, including **`Split` (0x2C)** and
+  **`Key` (0x17)** (named since Lumina 8; older enums lacked them, so they used to
+  be matched by numeric byte). ironworks byte values live in `macro_kind.rs` —
   if Lumina renames/renumbers, revisit these.
 - Expression types map to Lumina `ExpressionType`: `LocalNumber`/`GlobalNumber`/
   `LocalString`/`GlobalString` (parameters, via `TryGetParameterExpression`);

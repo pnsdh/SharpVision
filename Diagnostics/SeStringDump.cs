@@ -158,7 +158,7 @@ public static class SeStringDump
         foreach (var row in sheet)
         {
             var v = prop.GetValue(row);
-            string p = v == null ? string.Empty : ((ReadOnlySeString)v).ExtractText();
+            string p = v == null ? string.Empty : ((ReadOnlySeString)v).ToString();
             if (!string.IsNullOrEmpty(p) && p.EndsWith(".scd", StringComparison.OrdinalIgnoreCase)
                 && seen.Add(p) && gd.FileExists(p))
                 paths.Add(p);
@@ -284,7 +284,7 @@ public static class SeStringDump
                     uint stored = page.ReadUInt32((UIntPtr)(off + colOff));
                     // LUMINA: exactly what the typed/raw read produces today.
                     string lumina = row.ReadColumn(idx) is ReadOnlySeString s
-                        ? "\"" + s.ExtractText().Replace("\n", "\\n") + "\"" : "<non-string>";
+                        ? "\"" + s.ToString().Replace("\n", "\\n") + "\"" : "<non-string>";
                     // FIXED: ReadString(field, lastSubrowOffset) — our workaround.
                     string @fixed = Show(() => page.ReadString((UIntPtr)(off + colOff), (UIntPtr)lastOff));
                     Console.WriteLine($"  sub#{sub} (subrowId {row.SubrowId}) @off {off} stored={stored} | LUMINA={lumina} | FIXED={@fixed}");
@@ -297,7 +297,7 @@ public static class SeStringDump
 
     private static string Show(Func<ReadOnlySeString> read)
     {
-        try { return "\"" + read().ExtractText().Replace("\n", "\\n") + "\""; }
+        try { return "\"" + read().ToString().Replace("\n", "\\n") + "\""; }
         catch (Exception ex) { return $"<{ex.GetType().Name}>"; }
     }
 
