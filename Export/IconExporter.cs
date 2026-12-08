@@ -67,10 +67,10 @@ public static class IconExporter
                 if (icon == null)
                     return;
 
-                var image = TexImage.GetImage(icon);
+                using var image = TexImage.GetImage(icon);
                 if (image == null)
                 {
-                    Style.Error($"\nFailed to decode icon {i:D6}{suffix}");
+                    ExportRun.Fail($"Failed to decode icon {i:D6}{suffix}");
                     return;
                 }
 

@@ -24,19 +24,21 @@ public static class RowFlattener
     private static bool IsSkippedColumn(string name) =>
         name is "RowId" or "SubrowId" or "ExcelPage" or "RowOffset";
 
-    // Recursively flattens a row property into one or more CSV columns.
-    public static void Flatten(string name, object? value, List<string> names, List<string> values)
+    // Recursively flattens a row property into one or more CSV columns. Pass null
+    // names when the column names aren't needed (every row after the header), which
+    // skips building the "Name[i]" / "Name.Field" strings.
+    public static void Flatten(string name, object? value, List<string>? names, List<string> values)
     {
         if (value is null)
         {
-            names.Add(name);
+            names?.Add(name);
             values.Add(string.Empty);
             return;
         }
 
         if (value is ReadOnlySeString ros)
         {
-            names.Add(name);
+            names?.Add(name);
             values.Add(SeStringMarkdown.Format(ros));
             return;
         }
@@ -59,7 +61,7 @@ public static class RowFlattener
         {
             var rid = t.GetProperty("RowId")?.GetValue(value);
             int signed = rid is null ? -1 : unchecked((int)Convert.ToUInt32(rid, CultureInfo.InvariantCulture));
-            names.Add(name);
+            names?.Add(name);
             values.Add(signed.ToString(CultureInfo.InvariantCulture));
             return;
         }
@@ -70,7 +72,7 @@ public static class RowFlattener
             int i = 0;
             foreach (var element in (System.Collections.IEnumerable)value)
             {
-                Flatten($"{name}[{i}]", element, names, values);
+                Flatten(names == null ? name : $"{name}[{i}]", element, names, values);
                 i++;
             }
             return;
@@ -80,12 +82,12 @@ public static class RowFlattener
         if (t.Namespace == "Lumina.Excel.Sheets" && !t.IsPrimitive && !t.IsEnum)
         {
             foreach (var p in GetDataProperties(t))
-                Flatten($"{name}.{p.Name}", p.GetValue(value), names, values);
+                Flatten(names == null ? name : $"{name}.{p.Name}", p.GetValue(value), names, values);
             return;
         }
 
         // scalar (numbers, bool, enum, ...)
-        names.Add(name);
+        names?.Add(name);
         values.Add(FormatScalar(value));
     }
 

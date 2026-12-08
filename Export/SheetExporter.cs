@@ -45,9 +45,12 @@ public static class SheetExporter
         foreach (var dir in markPartial)
             CsvPartial.Mark(dir);
 
+        // Not counted as run failures: a sheet the typed pass can't export is retried by
+        // the raw fallback below, which counts it only if that fails too.
         ExportRun.ForEach("CSV sheets", work,
             w => w.Method.MakeGenericMethod(w.Type).Invoke(null, new object[] { w.Gd, w.Code, overwrite }),
-            w => $"Failed to export {w.Type.Name} ({w.Code})");
+            w => $"Failed to export {w.Type.Name} ({w.Code}); retrying as raw",
+            countFailures: false);
 
         // Raw fallback for any sheet the typed pass couldn't export.
         CsvSheetExporter.ExportRawFallback(langs, overwrite, sheets);

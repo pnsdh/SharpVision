@@ -42,8 +42,8 @@ public static class DiskGuard
     public static void ReportIfTripped()
     {
         if (_tripped)
-            Style.Error("\nOut of disk space — extraction stopped. Free up space and re-run to continue "
-                + "(existing files are skipped; add --overwrite if the interrupted file is incomplete).");
+            Style.Error("\nOut of disk space — extraction stopped. Free up space and re-run the same command "
+                + "to continue (files already written are complete and skipped).");
     }
 
     /// Rough free space the chosen extraction will need, for the pre-flight warning.

@@ -88,7 +88,7 @@ Overwrite existing files? (y/N)>
 SharpVision.exe <sqpackPath> <command> [options]
 ```
 
-`sqpackPath`(FFXIV `sqpack` 폴더 경로)는 **필수**입니다. 경로 대신 `auto`를 주면 대화형 메뉴와 같은 방식으로 자동 탐지한 첫 번째 설치(마지막으로 선택한 설치 우선)를 쓰고, `auto:<지역>`(`auto:global`, `auto:korean`, `auto:simplified-chinese`, `auto:traditional-chinese`)을 주면 그 지역 클라이언트를 골라 씁니다(예: `SharpVision.exe auto:korean csv`).
+`sqpackPath`(FFXIV `sqpack` 폴더 경로)는 **필수**입니다. 설치 루트나 `game` 폴더를 줘도 그 아래 `sqpack`을 찾아 씁니다. 경로 대신 `auto`를 주면 대화형 메뉴와 같은 방식으로 자동 탐지한 첫 번째 설치(마지막으로 선택한 설치 우선)를 쓰고, `auto:<지역>`(`auto:global`, `auto:korean`, `auto:simplified-chinese`, `auto:traditional-chinese`)을 주면 그 지역 클라이언트를 골라 씁니다(예: `SharpVision.exe auto:korean csv`).
 
 > 개발 중에는 빌드 없이 `dotnet run -- <sqpackPath> <command> [options]`로도 실행할 수 있습니다(프로젝트 폴더 안에서, 인자 앞에 `--` 필요).
 
@@ -101,14 +101,14 @@ SharpVision.exe <sqpackPath> <command> [options]
 | `icons` | 아이콘 추출. 아래 아이콘 옵션 사용 가능. |
 | `maps` | 맵 이미지 추출. |
 | `loading` | 로딩 화면 이미지 추출. |
-| `sound` | `BGM`·`OrchestrionPath` 시트가 참조하는 음원을 `.ogg`로 추출. |
-| `dump sestring <Sheet>` / `dump subrow <Sheet>` | 진단용. |
+| `sound` | `BGM`·`OrchestrionPath` 시트가 참조하는 음원을 `.ogg`로 추출 (CRI HCA 트랙은 `.wav`). |
+| `dump sestring <Sheet>` / `dump subrow <Sheet>` / `dump scd <file.scd>` / `dump scdskips` / `dump langtime` | 진단용. |
 
 #### 옵션
 
 | 옵션 | 설명 |
 |------|------|
-| `--overwrite` | 이미 있는 파일도 다시 추출합니다. **기본값은 건너뜀**(이어받기/빠른 재실행). |
+| `--overwrite` (`--force`) | 이미 있는 파일도 다시 추출합니다. **기본값은 건너뜀**(이어받기/빠른 재실행). |
 | `--lang <codes>` | 시트를 추출할 언어를 쉼표로 지정 (예: `en` 또는 `en,ja`). **기본값은 감지된 전부.** `csv`/`full`에만 영향(아이콘·맵·로딩은 언어 무관). 코드: `ja en de fr ko chs cht`. |
 | `--sheets <names>` | (`csv`) 지정한 시트만 쉼표로 추출 (예: `--sheets Action,Status`). 대소문자 무시. **기본값은 전부.** 없는 시트 이름이 섞이면 아무것도 쓰지 않고 오류로 종료하며, 요청한 시트가 추출되지 않은 경우에도 오류(종료 코드 1)로 끝납니다. |
 | `--range <start-end>` | (`icons`) 연속 아이콘 범위 (예: `--range 68000-68999`). **기본은 `1-259999`.** |
@@ -117,7 +117,19 @@ SharpVision.exe <sqpackPath> <command> [options]
 | `--normal-only` / `--hd-only` | (`icons`) 일반 해상도만 / 고해상도(`_hr1`)만. **기본은 둘 다.** |
 | `--bgm` / `--orchestrion` | (`sound`) BGM만 / 오케스트리온만. **기본은 둘 다.** |
 
-> 글로벌 클라이언트는 4개 언어(`ja`/`en`/`de`/`fr`)가 모두 들어 있어, 기본값으로 두면 **네 언어 모두** 추출됩니다(`csv/<lang>/...` 4벌). 한 언어만 필요하면 `--lang en`처럼 좁히세요. 한국어·중국어 클라이언트는 언어가 하나뿐이라 영향이 없습니다.
+> 글로벌 클라이언트는 4개 언어(`ja`/`en`/`de`/`fr`)가 모두 들어 있어, 기본값으로 두면 **네 언어 모두** 추출됩니다(`csv/<lang>/...` 4벌). 한 언어만 필요하면 `--lang en`처럼 좁히세요. 한국어·중국어 클라이언트는 언어가 하나뿐이라 영향이 없습니다. 아이콘 중 글자가 들어간 언어별 아이콘은 `--lang`과 상관없이 항상 클라이언트의 첫 언어(글로벌은 `en`) 것을 씁니다(`icons/`는 언어 구분 없는 폴더라서).
+
+명령이 받지 않는 옵션이나 남는 인자(예: `--sheet` 오타), 값이 빠진 옵션은 **오류로 종료**합니다(조용히 무시하고 전체를 추출하지 않음).
+
+#### 종료 코드
+
+| 코드 | 의미 |
+|--:|------|
+| `0` | 성공 |
+| `1` | 실행하지 못함(잘못된 인자·경로, 없는/추출되지 않은 `--sheets` 시트) 또는 디스크 공간 부족으로 중단 |
+| `2` | 끝까지 실행했지만 일부 항목 추출에 실패함(오류가 위에 출력됨) — 출력이 불완전 |
+
+`diff`는 두 폴더를 찾지 못하면 `1`, 일부 파일을 비교하지 못했으면(읽기 오류) `2`를 돌려줍니다.
 
 #### 예시
 
@@ -146,7 +158,7 @@ SharpVision.exe "C:\path\to\game\sqpack" icons --chunk 10000 --index 3
 # 고해상도(_hr1) 아이콘만 추출
 SharpVision.exe "C:\path\to\game\sqpack" icons --hd-only
 
-# 음원을 .ogg로 추출 (BGM + 오케스트리온)
+# 음원 추출 (BGM + 오케스트리온; .ogg, HCA 트랙은 .wav)
 SharpVision.exe "C:\path\to\game\sqpack" sound
 
 # 오케스트리온 음원만 추출
@@ -195,7 +207,7 @@ output/extract/<지역>/<버전>/
   icons/hd/<NNN000>/<NNNNNN>_hr1.png           # 아이콘 (고해상도)
   maps/<prefix>/<prefix>.<suffix>.jpg          # 맵 타일
   loadingimages/<name>.jpg                     # 로딩 화면 이미지
-  sound/music/.../<name>.ogg                   # BGM 음원 (sqpack 경로 구조 보존)
+  sound/music/.../<name>.ogg                   # BGM 음원 (sqpack 경로 구조 보존, HCA 트랙은 .wav)
 ```
 
 예) 한국어 클라이언트, 빌드 `2026.05.01.0000.0000` → `output/extract/korean/2026.05.01.0000.0000/csv/ko/Item.csv`
@@ -217,7 +229,7 @@ output/extract/<지역>/<버전>/
 | [VGAudio](https://www.nuget.org/packages/VGAudio) | 2.2.1 | NuGet | CRI HCA 음원 디코딩 (.scd 일부) |
 
 - **Lumina.Excel**은 NuGet 대신 소스로 빌드합니다. 어떤 스키마로 `Lumina.Excel.Sheets.*` 타입을 생성할지는 `SharpVision.csproj`의 **`ExdSchema` 속성**이 정하며, 기본값은 `latest`(`external/EXDSchema`, 최신 클라이언트와 일치). 이 한 값이 Lumina.Excel의 `SchemaPath`와 기동 배너에 표시되는 스키마 이름·버전까지 함께 결정하므로, 최신 스키마가 빌드를 깨뜨리면 `dotnet build -p:ExdSchema=stable`로 Lumina.Excel에 고정된 stable 스키마로 빌드할 수 있습니다.
-- **EXDSchema 자동 갱신**: GitHub Action(`.github/workflows/update-schema.yml`)이 매일 `latest` 브랜치의 새 커밋을 확인해, 그 스키마로 **빌드가 통과할 때만** 서브모듈 포인터를 올리고 patch 버전을 하나 올려(예: 1.1.0 → 1.1.1) 태그·릴리스까지 만듭니다. 최신 커밋이 빌드되지 않으면(예: 업스트림의 스키마 오타) 한 커밋씩 거슬러 올라가 **빌드되는 가장 최신 커밋**까지만 반영하고, 나머지는 업스트림에서 고쳐질 때까지 보류합니다. 새 커밋이 하나도 빌드되지 않으면(예: 새 스키마 형식에 맞는 생성기가 필요) 반영하지 않고 실패로 남으며, 그때는 Lumina.Excel을 직접 갱신합니다.
+- **EXDSchema 자동 갱신**: GitHub Action(`.github/workflows/update-schema.yml`)이 매일 `latest` 브랜치의 새 커밋을 확인해, 그 스키마로 **빌드가 통과할 때만** 서브모듈 포인터를 올리고 patch 버전을 하나 올려(예: 1.1.0 → 1.1.1) 태그·릴리스까지 만듭니다. 최신 커밋이 빌드되지 않으면(예: 업스트림의 스키마 오타) 한 커밋씩 거슬러 올라가 **빌드되는 가장 최신 커밋**까지만 반영하고, 나머지는 업스트림에서 고쳐질 때까지 보류합니다. 보류 중인 커밋이 있으면 실행을 실패시키는 대신 `schema-blocked` 라벨의 추적 이슈 하나를 열어 두고(매일 본문만 갱신), 최신 커밋까지 반영되면 자동으로 닫습니다. 오래 지속되면(예: 새 스키마 형식에 맞는 생성기가 필요) Lumina.Excel을 직접 갱신합니다. 머지 커밋이 깨졌을 때 머지된 브랜치 쪽 커밋으로 거슬러 가지 않도록 `latest`의 first-parent 이력만 따라가며, 현재 고정된 스키마로도 빌드가 안 되면(main 자체 문제·일시적 복원 실패) 업스트림 탓으로 돌리지 않고 실행을 실패로 처리합니다.
 - **버전·릴리스**: 프로그램 버전(SemVer, `SharpVision.csproj`의 `Version`)은 코드·동작이 바뀔 때 직접 올리고(기능: minor, 수정: patch) `vX.Y.Z` 태그를 push하면, `.github/workflows/release.yml`이 Windows x64 실행 파일을 그 태그의 릴리스에 올립니다. 스키마 갱신은 위처럼 patch 릴리스로 자동 발행됩니다. 기동 배너에는 커밋 해시와 스키마 날짜도 함께 표시됩니다(예: `SharpVision v1.1.0 (abc1234)`).
 - ImageSharp는 3.1.x를 사용합니다. 3.2 이상과 4.x도 같은 Split License(오픈소스는 무료)이지만 빌드 시 Six Labors 라이선스 키를 검사해, 키 없이는 Release 빌드가 실패하기 때문입니다.
 

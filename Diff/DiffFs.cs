@@ -10,14 +10,16 @@ internal static class DiffFs
 
     /// Relative path (forward slashes) -> absolute path, for every file under
     /// <paramref name="dir"/> matching <paramref name="pattern"/> (recursive).
-    /// Empty when the directory doesn't exist.
+    /// Empty when the directory doesn't exist. Skips "*.tmp": an extraction killed
+    /// mid-write (Ctrl+C) leaves AtomicWrite's temp file, which isn't real output.
     public static Dictionary<string, string> Enumerate(string dir, string pattern = "*")
     {
         var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         if (!Directory.Exists(dir))
             return map;
         foreach (var path in Directory.EnumerateFiles(dir, pattern, SearchOption.AllDirectories))
-            map[Path.GetRelativePath(dir, path).Replace('\\', '/')] = path;
+            if (!path.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
+                map[Path.GetRelativePath(dir, path).Replace('\\', '/')] = path;
         return map;
     }
 

@@ -22,11 +22,12 @@ public static class DiffRunner
         ("icons", "icons"),
     };
 
-    /// Returns false if the two folders couldn't be resolved (nothing to diff).
-    public static bool Run(AppOptions options)
+    /// Returns the exit code: 0 done, 1 the two folders couldn't be resolved (nothing
+    /// to diff), 2 done but some files couldn't be compared (listed in the report).
+    public static int Run(AppOptions options)
     {
         if (!Resolve(options, out var oldDir, out var newDir, out var region, out var oldName, out var newName))
-            return false;
+            return 1;
 
         string reportRoot = region == null
             ? Path.Combine(Output.DiffRoot, $"{oldName}__{newName}")
@@ -36,7 +37,7 @@ public static class DiffRunner
         if (Directory.Exists(reportRoot))
         {
             try { Directory.Delete(reportRoot, recursive: true); }
-            catch (IOException) { Style.Warn($"Could not clear old report at {reportRoot} (a file may be open); results may be mixed."); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Style.Warn($"Could not clear old report at {reportRoot} (a file may be open); results may be mixed."); }
         }
         Directory.CreateDirectory(reportRoot);
 
@@ -45,10 +46,12 @@ public static class DiffRunner
         Console.WriteLine();
 
         var counts = new List<CatCount>();
+        var failed = new List<string>(); // "category/path: error" for anything that couldn't be compared
 
         // CSV: file-level added/removed sheets + per-sheet content diff for the rest.
         var csv = DiffCsv(oldDir, newDir, reportRoot);
         counts.Add(new CatCount("csv", csv.Added.Count, csv.Removed.Count, csv.Changed.Count));
+        failed.AddRange(csv.Failed.Select(f => $"csv/{f}"));
 
         // Assets: opaque file-tree diffs.
         foreach (var (dir, label) in AssetCategories)
@@ -59,11 +62,12 @@ public static class DiffRunner
             WriteList(reportRoot, $"{label}-changed.txt", td.Changed);
             WriteAssetHtml(reportRoot, dir, label, td, oldDir, newDir);
             counts.Add(new CatCount(label, td.Added.Count, td.Removed.Count, td.Changed.Count));
+            failed.AddRange(td.Failed.Select(f => $"{dir}/{f}"));
         }
 
-        WriteSummary(reportRoot, region, oldName, newName, counts, csv);
-        PrintSummary(counts, csv, reportRoot);
-        return true;
+        WriteSummary(reportRoot, region, oldName, newName, counts, csv, failed);
+        PrintSummary(counts, csv, failed, reportRoot);
+        return failed.Count > 0 ? 2 : 0;
     }
 
     // --- resolution -------------------------------------------------------------
@@ -83,7 +87,10 @@ public static class DiffRunner
                 Style.Hint("Extract a client first, or pass two folders: diff <oldDir> <newDir>.");
                 return false;
             }
+            // Only real version folders; the fixed-width names sort chronologically
+            // (an "unknown" or stray folder would otherwise sort last as "newest").
             var versions = Directory.GetDirectories(regionDir)
+                .Where(d => GameVersion.IsVersionName(Path.GetFileName(d)))
                 .OrderBy(Path.GetFileName, StringComparer.Ordinal)
                 .ToList();
             if (versions.Count < 2)
@@ -101,6 +108,17 @@ public static class DiffRunner
             newDir = Path.GetFullPath(o.DiffNew!);
             if (!Directory.Exists(oldDir)) { Style.Error($"No such folder: {oldDir}"); return false; }
             if (!Directory.Exists(newDir)) { Style.Error($"No such folder: {newDir}"); return false; }
+            // Each must be an extract output (…/<region>/<version>/ holding csv/, maps/ …):
+            // pointing at e.g. its csv/ subfolder would otherwise report "no changes".
+            foreach (var dir in new[] { oldDir, newDir })
+            {
+                if (!LooksLikeExtract(dir))
+                {
+                    Style.Error($"Not an extracted output folder: {dir}");
+                    Style.Hint("Pass version folders such as output/extract/<region>/<version> (they contain csv/, maps/, icons/ …).");
+                    return false;
+                }
+            }
             // If both sit under the same region folder, label the report with it.
             var op = new DirectoryInfo(oldDir).Parent?.Name;
             var np = new DirectoryInfo(newDir).Parent?.Name;
@@ -113,6 +131,9 @@ public static class DiffRunner
         return true;
     }
 
+    private static bool LooksLikeExtract(string dir) =>
+        Directory.Exists(Path.Combine(dir, "csv")) || AssetCategories.Any(c => Directory.Exists(Path.Combine(dir, c.Dir)));
+
     // --- CSV --------------------------------------------------------------------
 
     private sealed class CsvResult
@@ -121,8 +142,9 @@ public static class DiffRunner
         public List<string> Removed { get; } = new();  // sheets only in old
         public List<string> Changed { get; } = new();  // sheets with content changes
         public List<string> HeaderMismatches { get; } = new(); // schema-vs-raw structure differs
-        public List<string> PartialFolders { get; } = new(); // "old/en", "new/ja": csv --sheets subsets
+        public List<string> PartialFolders { get; } = new(); // "old/en", "new/ja": incomplete language folders
         public int PartialSkipped;                            // added/removed hidden because of those
+        public List<string> Failed { get; } = new();          // "en/Action.csv: error"
     }
 
     private static CsvResult DiffCsv(string oldDir, string newDir, string reportRoot)
@@ -140,6 +162,18 @@ public static class DiffRunner
         var result = new CsvResult();
         result.PartialFolders.AddRange(oldPartial.Order().Select(l => $"old/{l}"));
         result.PartialFolders.AddRange(newPartial.Order().Select(l => $"new/{l}"));
+
+        // A language extracted on one side only (e.g. old run with --lang en, new with
+        // all languages) is the same situation: its sheets aren't added or removed,
+        // that side just never extracted them. Treat the missing side as partial.
+        var oldLangs = LanguageFolders(Path.Combine(oldDir, "csv"));
+        var newLangs = LanguageFolders(Path.Combine(newDir, "csv"));
+        foreach (var lang in newLangs.Except(oldLangs, StringComparer.OrdinalIgnoreCase).Order())
+            if (oldPartial.Add(lang))
+                result.PartialFolders.Add($"old/{lang} (not extracted)");
+        foreach (var lang in oldLangs.Except(newLangs, StringComparer.OrdinalIgnoreCase).Order())
+            if (newPartial.Add(lang))
+                result.PartialFolders.Add($"new/{lang} (not extracted)");
         foreach (var rel in added)
         {
             if (oldPartial.Contains(LanguageOf(rel))) result.PartialSkipped++;
@@ -156,6 +190,7 @@ public static class DiffRunner
             var changed = new ConcurrentBag<string>();
             var mismatches = new ConcurrentBag<string>();
             var combined = new ConcurrentBag<(string Sheet, List<string[]> Rows)>();
+            var failedSheets = new ConcurrentBag<string>();
             using var progress = new Progress("diff csv", common.Count);
             Parallel.ForEach(common, DiffFs.Parallel, rel =>
             {
@@ -175,10 +210,11 @@ public static class DiffRunner
                 }
                 catch (Exception ex)
                 {
-                    Style.Error($"\nFailed to diff {rel}: {ex.Message}");
+                    failedSheets.Add($"{rel}: {ex.Message}");
                 }
             });
             result.Changed.AddRange(changed);
+            result.Failed.AddRange(failedSheets.Order(StringComparer.OrdinalIgnoreCase));
             result.HeaderMismatches.AddRange(mismatches);
             WriteCombinedCsv(reportRoot, combined);
         }
@@ -197,6 +233,12 @@ public static class DiffRunner
                     langs.Add(Path.GetFileName(dir));
         return langs;
     }
+
+    // Language folder names under csv/ (empty when csv/ is missing).
+    private static HashSet<string> LanguageFolders(string csvDir) =>
+        Directory.Exists(csvDir)
+            ? Directory.GetDirectories(csvDir).Select(Path.GetFileName).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase)
+            : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
     // "en/Action.csv" -> "en".
     private static string LanguageOf(string rel)
@@ -327,7 +369,7 @@ public static class DiffRunner
         s.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;");
 
     private static void WriteSummary(string reportRoot, string? region, string oldName, string newName,
-        List<CatCount> counts, CsvResult csv)
+        List<CatCount> counts, CsvResult csv, List<string> failed)
     {
         var sb = new StringBuilder();
         sb.Append("# SharpVision diff\n\n");
@@ -346,10 +388,12 @@ public static class DiffRunner
         AppendSheetList(sb, "Changed sheets (detail in csv/)", csv.Changed);
         AppendSheetList(sb, "⚠ Schema/raw structure mismatch (cell diff unreliable)", csv.HeaderMismatches);
         if (csv.PartialFolders.Count > 0)
-            sb.Append("\n## ⚠ Partial CSV extracts (csv --sheets)\n\n")
-              .Append("These language folders hold only some sheets, so ").Append(csv.PartialSkipped)
+            sb.Append("\n## ⚠ Partial CSV extracts (csv --sheets / --lang)\n\n")
+              .Append("These language folders hold only some sheets (or none), so ").Append(csv.PartialSkipped)
               .Append(" added/removed sheet(s) there were left out (only sheets present on both sides are compared):\n\n")
               .Append(string.Concat(csv.PartialFolders.Select(f => $"- {f}\n")));
+
+        AppendSheetList(sb, "⚠ Could not compare (read error)", failed);
 
         sb.Append("\n## Assets\n\nPer category, see `assets/<category>.html` for a visual gallery of the changed\nassets, and `assets/<category>-{added,removed,changed}.txt` for the path lists.\n");
 
@@ -365,7 +409,7 @@ public static class DiffRunner
             sb.Append("- ").Append(s).Append('\n');
     }
 
-    private static void PrintSummary(List<CatCount> counts, CsvResult csv, string reportRoot)
+    private static void PrintSummary(List<CatCount> counts, CsvResult csv, List<string> failed, string reportRoot)
     {
         var headerMismatches = csv.HeaderMismatches;
         int wa = counts.Max(c => c.Added.ToString().Length);
@@ -397,6 +441,16 @@ public static class DiffRunner
             Style.Warn($"Partial CSV extract(s) ({string.Join(", ", csv.PartialFolders)}): {csv.PartialSkipped} " +
                        "added/removed sheet(s) there were left out; only sheets present on both sides are compared.");
             Style.Hint("Run a full csv extraction of that version to fill in the rest (existing files are skipped).");
+        }
+
+        if (failed.Count > 0)
+        {
+            Console.WriteLine();
+            Style.Error($"{failed.Count} file(s) could not be compared (read errors); they are left out of the counts:");
+            foreach (var f in failed.Take(10))
+                Style.Hint("  " + f);
+            if (failed.Count > 10)
+                Style.Hint($"  … and {failed.Count - 10} more (see summary.md).");
         }
 
         Console.WriteLine();

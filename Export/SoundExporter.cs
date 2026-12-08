@@ -77,8 +77,8 @@ public static class SoundExporter
                 }
                 catch (Exception ex)
                 {
-                    if (DiskGuard.Trip(ex)) return;
-                    Skip("exception: " + ex.GetType().Name);
+                    // A read/write failure (not an undecodable entry, which is a skip).
+                    ExportRun.Report(ex, label, $"Failed to export {path}", countFailure: true);
                 }
             });
         }
@@ -127,9 +127,9 @@ public static class SoundExporter
         for (int i = 0; i < entries.Count; i++)
         {
             var entry = entries[i];
-            if (entry.Output == null)
+            if (entry.Skipped != null)
             {
-                skip(entry.Skipped ?? "unknown");
+                skip(entry.Skipped);
                 continue;
             }
 
@@ -140,11 +140,20 @@ public static class SoundExporter
                 skip("output path escapes sound/");
                 continue;
             }
+            // Checked before decoding: a re-run (e.g. after running out of disk) must
+            // not re-decode every HCA track just to find its file already there.
             if (!overwrite && File.Exists(outPath))
                 continue;
 
+            var output = entry.Decode();
+            if (output == null)
+            {
+                skip(entry.Skipped ?? "unknown");
+                continue;
+            }
+
             Directory.CreateDirectory(Path.GetDirectoryName(outPath)!);
-            AtomicWrite.To(outPath, tmp => File.WriteAllBytes(tmp, entry.Output));
+            AtomicWrite.To(outPath, tmp => File.WriteAllBytes(tmp, output));
             written++;
         }
         return written;

@@ -13,6 +13,12 @@ public static class GameVersion
             ? ffxiv.Version
             : "unknown";
 
+    /// True for a date-build version folder name ("2026.05.01.0000.0000"), as opposed
+    /// to the "unknown" fallback or an unrelated folder. These fixed-width names sort
+    /// chronologically with an ordinal string sort.
+    public static bool IsVersionName(string name) =>
+        System.Text.RegularExpressions.Regex.IsMatch(name, @"^\d{4}\.\d{2}\.\d{2}\.\d{4}\.\d{4}$");
+
     /// One-line summary: the base game version and the highest expansion present,
     /// e.g. "ffxiv: 2026.05.01.0000.0000  (ex5: 2026.05.01.0000.0000)".
     public static string Describe(Lumina.GameData gd)

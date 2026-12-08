@@ -13,6 +13,10 @@ namespace SharpVision.Diff;
 internal sealed class CsvFile
 {
     public bool HasHeader { get; }
+
+    /// A sheet with no rows: the exporter writes the header together with the first
+    /// row, so such a file is empty and says nothing about the columns either.
+    public bool IsEmpty => !HasHeader && Rows.Count == 0;
     public IReadOnlyList<string> Columns { get; }
     public IReadOnlyDictionary<string, string[]> Rows { get; }
 

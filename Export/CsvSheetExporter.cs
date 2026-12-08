@@ -30,28 +30,28 @@ public static class CsvSheetExporter
         }
 
         var props = RowFlattener.GetDataProperties(typeof(T));
-        var rowIdProp = typeof(T).GetProperty("RowId")!;
 
         AtomicWrite.To(path, tmp =>
         {
             using var writer = new StreamWriter(tmp, false);
-            bool headerWritten = false;
+            // Column names come from the first row only (all rows share the layout);
+            // later rows skip building them.
+            List<string>? names = new List<string>();
+            var values = new List<string>();
             foreach (var row in sheet)
             {
                 object boxed = row;
-                var names = new List<string>();
-                var values = new List<string>();
+                values.Clear();
                 foreach (var p in props)
                     RowFlattener.Flatten(p.Name, p.GetValue(boxed), names, values);
 
-                if (!headerWritten)
+                if (names != null)
                 {
                     Csv.WriteLine(writer, Csv.Prepend("#", names));
-                    headerWritten = true;
+                    names = null;
                 }
 
-                var id = Convert.ToString(rowIdProp.GetValue(boxed), CultureInfo.InvariantCulture) ?? string.Empty;
-                Csv.WriteLine(writer, Csv.Prepend(id, values));
+                Csv.WriteLine(writer, Csv.Prepend(row.RowId.ToString(CultureInfo.InvariantCulture), values));
             }
         });
 
@@ -76,21 +76,21 @@ public static class CsvSheetExporter
         AtomicWrite.To(path, tmp =>
         {
             using var writer = new StreamWriter(tmp, false);
-            bool headerWritten = false;
+            List<string>? names = new List<string>(); // first row only, as in ExportRow
+            var values = new List<string>();
             foreach (var rows in sheet)
             {
                 foreach (var row in rows)
                 {
                     object boxed = row;
-                    var names = new List<string>();
-                    var values = new List<string>();
+                    values.Clear();
                     foreach (var p in props)
                         RowFlattener.Flatten(p.Name, p.GetValue(boxed), names, values);
 
-                    if (!headerWritten)
+                    if (names != null)
                     {
                         Csv.WriteLine(writer, Csv.Prepend("#", names));
-                        headerWritten = true;
+                        names = null;
                     }
 
                     // Use the stored subrow id (matches oxidizer), not Lumina's sequential index.
@@ -133,9 +133,7 @@ public static class CsvSheetExporter
 
     private static void ExportRaw(Lumina.GameData lumina, string sheetName, string lang)
     {
-        var raw = lumina.Excel.GetRawSheet(sheetName, null);
-        if (raw == null)
-            return;
+        var raw = lumina.Excel.GetRawSheet(sheetName, null); // throws if the sheet can't load
 
         int columnCount = raw.Columns.Count;
         // Read columns in offset order (matches how the raw EXD lays them out).
@@ -149,9 +147,10 @@ public static class CsvSheetExporter
 
             if (raw is RawSubrowExcelSheet)
             {
-                var sheet = lumina.GetSubrowExcelSheet<RawSubrow>(null, sheetName);
-                if (sheet == null)
-                    return;
+                // Throw rather than return: returning would publish an empty CSV that
+                // later checks (MissingOutputs, diff) take for a real, empty sheet.
+                var sheet = lumina.GetSubrowExcelSheet<RawSubrow>(null, sheetName)
+                    ?? throw new InvalidDataException($"Sheet '{sheetName}' could not be read as raw subrows.");
                 foreach (var rows in sheet)
                     foreach (var row in rows)
                     {
@@ -161,9 +160,8 @@ public static class CsvSheetExporter
             }
             else
             {
-                var sheet = lumina.GetExcelSheet<RawRow>(null, sheetName);
-                if (sheet == null)
-                    return;
+                var sheet = lumina.GetExcelSheet<RawRow>(null, sheetName)
+                    ?? throw new InvalidDataException($"Sheet '{sheetName}' could not be read as raw rows.");
                 foreach (var row in sheet)
                 {
                     var values = order.Select(i => RowFlattener.FormatRawCell(row.ReadColumn(i))).ToList();

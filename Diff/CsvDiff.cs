@@ -26,12 +26,19 @@ internal static class CsvDiff
 {
     public static SheetDiff Compare(CsvFile oldF, CsvFile newF)
     {
-        var diff = new SheetDiff { HeaderMismatch = oldF.HasHeader != newF.HasHeader };
+        // An empty side (a sheet with no rows) has no header to compare, so only rows
+        // are compared then: no column changes, and no false "schema mismatch".
+        bool columnsComparable = !oldF.IsEmpty && !newF.IsEmpty;
+        var diff = new SheetDiff { HeaderMismatch = columnsComparable && oldF.HasHeader != newF.HasHeader };
 
         // Align columns by name when both have a header (a column can be inserted or
         // dropped between patches, which would shift indices); otherwise positionally.
         var pairs = new List<(string Name, int OldIdx, int NewIdx)>();
-        if (oldF.HasHeader && newF.HasHeader)
+        if (!columnsComparable)
+        {
+            // Nothing to align: with one side empty there are no common rows.
+        }
+        else if (oldF.HasHeader && newF.HasHeader)
         {
             var oldIdx = IndexByName(oldF.Columns);
             var newIdx = IndexByName(newF.Columns);

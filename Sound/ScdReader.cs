@@ -37,12 +37,34 @@ public static class ScdReader
     public const uint CodecMsAdpcm = 0x0C;
     public const uint CodecHca = 0x1A;
 
+    /// One audio entry. Read only parses the container; the playable bytes are built
+    /// on demand by <see cref="Decode"/> (a copy + XOR, or a full HCA->WAV decode), so a
+    /// caller can skip entries whose output file already exists without paying for it.
     public sealed class Entry
     {
         public uint Codec;
-        public byte[]? Output;             // playable bytes, when produced
-        public string Extension = ".ogg";  // matches Output's format
-        public string? Skipped;            // reason, when not produced
+        public string Extension = ".ogg";  // format Decode produces (.wav for HCA)
+        public string? Skipped;            // reason, when not decodable (or Decode failed)
+        internal Func<(byte[]? Output, string? Reason)>? Decoder;
+
+        /// The playable bytes, or null with <see cref="Skipped"/> set.
+        public byte[]? Decode()
+        {
+            if (Decoder == null)
+                return null;
+            try
+            {
+                var (output, reason) = Decoder();
+                if (output == null)
+                    Skipped = reason;
+                return output;
+            }
+            catch (Exception ex)
+            {
+                Skipped = ex.GetType().Name;
+                return null;
+            }
+        }
     }
 
     public static IReadOnlyList<Entry> Read(byte[] d)
@@ -93,28 +115,20 @@ public static class ScdReader
                 sub += (int)chunkSize;
             }
 
-            var ent = new Entry { Codec = codec };
-            try
-            {
-                string? reason;
-                if (codec == CodecOggVorbis)
+            int entryOffset = entry, subStart = sub;
+            entries.Add(codec == CodecOggVorbis
+                ? new Entry
                 {
-                    ent.Output = BuildOgg(d, entry, size, subInfoSize, oggHeader: sub, out reason);
-                    ent.Extension = ".ogg";
+                    Codec = codec,
+                    Extension = ".ogg",
+                    Decoder = () => (BuildOgg(d, entryOffset, size, subInfoSize, oggHeader: subStart, out var r), r),
                 }
-                else // HCA
+                : new Entry // HCA
                 {
-                    ent.Output = BuildHca(d, entry, size, subInfoSize, sub, out reason);
-                    ent.Extension = ".wav";
-                }
-                if (ent.Output == null)
-                    ent.Skipped = reason;
-            }
-            catch (Exception ex)
-            {
-                ent.Skipped = ex.GetType().Name;
-            }
-            entries.Add(ent);
+                    Codec = codec,
+                    Extension = ".wav",
+                    Decoder = () => (BuildHca(d, entryOffset, size, subInfoSize, subStart, out var r), r),
+                });
         }
 
         return entries;

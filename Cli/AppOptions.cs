@@ -45,6 +45,9 @@ public sealed class AppOptions
     // keeps the progress meaningful (no huge empty tail). Use --range to go higher.
     public const int DefaultIconEnd = 259999;
 
+    /// Highest addressable icon id: the path format writes the id as 6 digits.
+    public const int MaxIconId = 999999;
+
     public string SqpackPath = string.Empty;
     public ExtractTarget Target;
     public bool Overwrite;
@@ -134,6 +137,15 @@ public sealed class AppOptions
                 if (AutoPath.Resolve(pathArg!) is not { } preset)
                     return ParseResult.Error;
                 pathArg = preset.Path;
+                options.LanguageProbe = preset.Probe; // reused by the menu (no second load)
+            }
+            else if (pathArg != null && !Directory.Exists(pathArg))
+            {
+                // Most likely a mistyped command (`cvs`) or path; don't open the menu
+                // on it and then exit 0.
+                Style.Error($"'{pathArg}' is neither a command nor an existing folder.");
+                Console.WriteLine("Run with --help for the commands, or with no arguments for the interactive menu.");
+                return ParseResult.Error;
             }
             options.SqpackPath = pathArg ?? string.Empty;
             return ParseResult.Menu;
@@ -167,18 +179,17 @@ public sealed class AppOptions
             Style.Error($"sqpack path does not exist: '{pathArg}'.");
             return ParseResult.Error;
         }
-        options.SqpackPath = pathArg;
+        // Accept the install root or its game folder too, like the menu does.
+        options.SqpackPath = GamePathFinder.ToSqpack(pathArg) ?? pathArg;
 
         options.Overwrite = HasFlag(tokens, "--overwrite") || HasFlag(tokens, "--force");
 
-        if (TryGetOptionValue(tokens, "--lang", out var langCsv))
-            options.Languages = langCsv
-                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Select(s => s.ToLowerInvariant())
-                .ToList();
-
         if (command.Equals("dump", StringComparison.OrdinalIgnoreCase))
+        {
+            if (TryGetOptionValue(tokens, "--lang", out var dumpLangs))
+                options.Languages = SplitList(dumpLangs).Select(s => s.ToLowerInvariant()).ToList();
             return ParseDump(tokens, options);
+        }
 
         if (!Commands.TryGetValue(command, out var target))
         {
@@ -188,20 +199,36 @@ public sealed class AppOptions
         }
         options.Target = target;
 
-        if (HasFlag(tokens, "--sheets"))
+        if (HasFlag(tokens, "--sheets") && target != ExtractTarget.Csv)
         {
-            if (target != ExtractTarget.Csv)
+            Style.Error("--sheets is only valid with the csv command.");
+            return ParseResult.Error;
+        }
+
+        // From here on, anything the command doesn't take is an error, not ignored.
+        var (flags, valued) = CommandOptions(target);
+        if (!CheckTokens(tokens, command.ToLowerInvariant(), flags, valued))
+            return ParseResult.Error;
+
+        if (TryGetOptionValue(tokens, "--lang", out var langCsv))
+        {
+            options.Languages = SplitList(langCsv).Select(s => s.ToLowerInvariant()).ToList();
+            var unknownLangs = options.Languages.Where(c => !LanguageDetection.CandidateCodes.Contains(c)).ToList();
+            if (options.Languages.Count == 0 || unknownLangs.Count > 0)
             {
-                Style.Error("--sheets is only valid with the csv command.");
+                Style.Error($"Invalid --lang value '{langCsv}'. Codes: {string.Join(" ", LanguageDetection.CandidateCodes)}");
                 return ParseResult.Error;
             }
+        }
+
+        if (HasFlag(tokens, "--sheets"))
+        {
             if (!TryGetOptionValue(tokens, "--sheets", out var sheetCsv) || sheetCsv.StartsWith('-'))
             {
                 Style.Error("--sheets needs a comma-separated list of sheet names, e.g. --sheets Action,Status.");
                 return ParseResult.Error;
             }
-            options.Sheets = sheetCsv
-                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            options.Sheets = SplitList(sheetCsv)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
             if (options.Sheets.Count == 0)
@@ -224,9 +251,63 @@ public sealed class AppOptions
         return ParseResult.Parsed;
     }
 
+    // Options each command takes: flags, and options followed by a value.
+    private static (string[] Flags, string[] Valued) CommandOptions(ExtractTarget target)
+    {
+        string[] flags = { "--overwrite", "--force" };
+        string[] valued = { "--lang" };
+        return target switch
+        {
+            ExtractTarget.Csv => (flags, [.. valued, "--sheets"]),
+            ExtractTarget.Icons or ExtractTarget.Full =>
+                ([.. flags, "--normal-only", "--hd-only"], [.. valued, "--range", "--chunk", "--index"]),
+            ExtractTarget.Sound => ([.. flags, "--bgm", "--orchestrion"], valued),
+            _ => (flags, valued), // maps, loading
+        };
+    }
+
+    // Rejects an unknown option, a stray argument, or a value-taking option without a
+    // value, so a typo fails the run instead of silently doing something else (e.g.
+    // `csv --sheet Action` would otherwise extract every sheet and exit 0).
+    private static bool CheckTokens(List<string> tokens, string command, string[] flags, string[] valued)
+    {
+        for (int i = 0; i < tokens.Count; i++)
+        {
+            string t = tokens[i];
+            if (flags.Contains(t, StringComparer.OrdinalIgnoreCase))
+                continue;
+            if (valued.Contains(t, StringComparer.OrdinalIgnoreCase))
+            {
+                if (i + 1 >= tokens.Count || tokens[i + 1].StartsWith("--", StringComparison.Ordinal))
+                {
+                    Style.Error($"{t} needs a value.");
+                    return false;
+                }
+                i++;
+                continue;
+            }
+            Style.Error(t.StartsWith('-')
+                ? $"Unknown option for {command}: '{t}'."
+                : $"Unexpected argument for {command}: '{t}'.");
+            Console.WriteLine("Run with --help for the options each command takes.");
+            return false;
+        }
+        return true;
+    }
+
+    private static IEnumerable<string> SplitList(string csv) =>
+        csv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
     private static ParseResult ParseDiff(List<string> tokens, AppOptions options)
     {
         options.Target = ExtractTarget.Diff;
+
+        // diff takes only folders/a region; an option here would be read as a folder.
+        if (tokens.Count > 2 || tokens.Any(t => t.StartsWith('-')))
+        {
+            Style.Error("diff takes no options: diff <oldDir> <newDir>  |  diff <region>.");
+            return ParseResult.Error;
+        }
 
         if (tokens.Count == 0)
         {
@@ -270,18 +351,19 @@ public sealed class AppOptions
             return ParseResult.Error;
         }
 
-        options.Target = tokens[0].ToLowerInvariant() switch
+        ExtractTarget? kind = tokens[0].ToLowerInvariant() switch
         {
             "sestring" => ExtractTarget.DumpSeString,
             "subrow" => ExtractTarget.DumpSubrow,
             "scd" => ExtractTarget.DumpScd,
-            _ => (ExtractTarget)(-1),
+            _ => null,
         };
-        if ((int)options.Target == -1)
+        if (kind == null)
         {
-            Style.Error($"Unknown dump kind: '{tokens[0]}'. Use 'sestring', 'subrow', or 'scd'.");
+            Style.Error($"Unknown dump kind: '{tokens[0]}'. Use 'sestring', 'subrow', 'scd', 'scdskips' or 'langtime'.");
             return ParseResult.Error;
         }
+        options.Target = kind.Value;
 
         options.DumpSheet = tokens[1];
         return ParseResult.Parsed;
@@ -307,11 +389,18 @@ public sealed class AppOptions
             }
         }
 
-        if (TryGetIntOption(tokens, "--chunk", out var chunkSize))
+        bool hasChunk = TryGetOptionValue(tokens, "--chunk", out var chunkRaw);
+        bool hasIndex = TryGetOptionValue(tokens, "--index", out var indexRaw);
+        if (hasChunk != hasIndex)
         {
-            if (!TryGetIntOption(tokens, "--index", out var chunkIndex))
+            Style.Error("--chunk and --index must be given together.");
+            return false;
+        }
+        if (hasChunk)
+        {
+            if (!int.TryParse(chunkRaw, out var chunkSize) || !int.TryParse(indexRaw, out var chunkIndex))
             {
-                Style.Error("--index is required when --chunk is provided.");
+                Style.Error($"--chunk and --index need integers (got '{chunkRaw}', '{indexRaw}').");
                 return false;
             }
             if (chunkSize <= 0 || chunkIndex < 0)
@@ -320,19 +409,19 @@ public sealed class AppOptions
                 return false;
             }
 
-            var start = options.IconStart + chunkSize * chunkIndex;
+            long start = options.IconStart + (long)chunkSize * chunkIndex;
             if (start > options.IconEnd)
             {
                 Style.Error($"Chunk index {chunkIndex} is outside the range {options.IconStart}-{options.IconEnd}.");
                 return false;
             }
-            options.IconStart = start;
-            options.IconEnd = Math.Min(options.IconEnd, start + chunkSize - 1);
+            options.IconStart = (int)start;
+            options.IconEnd = (int)Math.Min(options.IconEnd, start + chunkSize - 1);
         }
 
-        if (options.IconStart < 1 || options.IconEnd < options.IconStart)
+        if (options.IconStart < 1 || options.IconEnd < options.IconStart || options.IconEnd > MaxIconId)
         {
-            Style.Error($"Invalid icon range {options.IconStart}-{options.IconEnd}.");
+            Style.Error($"Invalid icon range {options.IconStart}-{options.IconEnd} (ids are 1-{MaxIconId}).");
             return false;
         }
         return true;
@@ -354,15 +443,24 @@ public sealed class AppOptions
         Console.WriteLine("             --normal-only | --hd-only (default: both resolutions).");
         Console.WriteLine("  maps       Extract map images.");
         Console.WriteLine("  loading    Extract loading-screen images.");
-        Console.WriteLine("  sound      Extract music (.ogg). Options: --bgm | --orchestrion (default: both).");
+        Console.WriteLine("  sound      Extract music (.ogg; .wav for HCA tracks). Options: --bgm | --orchestrion");
+        Console.WriteLine("             (default: both).");
         Console.WriteLine("  diff <oldDir> <newDir> | diff <region>   Compare two extracted outputs");
         Console.WriteLine("             (added/removed/changed files; row-level detail for CSV). No sqpack path.");
-        Console.WriteLine("  dump <sestring|subrow> <Sheet>   Diagnostics.");
+        Console.WriteLine("  dump <sestring|subrow> <Sheet> | dump scd <file.scd> | dump scdskips | dump langtime");
+        Console.WriteLine("             Diagnostics.");
         Console.WriteLine();
         Style.Heading("Options:");
         Console.WriteLine("  --overwrite      Re-extract files that already exist (default: skip existing).");
+        Console.WriteLine("                   --force is an alias.");
         Console.WriteLine("  --lang <codes>   Sheet languages, comma-separated (e.g. en or en,ja). Default: all.");
         Console.WriteLine($"                   Codes: {string.Join(" ", LanguageDetection.CandidateCodes)}");
+        Console.WriteLine("  Unknown options or stray arguments are an error.");
+        Console.WriteLine();
+        Style.Heading("Exit codes:");
+        Console.WriteLine("  0  success");
+        Console.WriteLine("  1  could not run (bad arguments, path, or unknown/missing --sheets), or out of disk");
+        Console.WriteLine("  2  finished, but some items failed to export (logged above); output is incomplete");
     }
 
     private static bool HasFlag(IReadOnlyList<string> args, string name)
@@ -385,19 +483,6 @@ public sealed class AppOptions
             }
         }
         return false;
-    }
-
-    private static bool TryGetIntOption(IReadOnlyList<string> args, string optionName, out int value)
-    {
-        value = 0;
-        if (!TryGetOptionValue(args, optionName, out var raw))
-            return false;
-        if (!int.TryParse(raw, out value))
-        {
-            Style.Error($"Invalid integer for {optionName}: '{raw}'.");
-            return false;
-        }
-        return true;
     }
 
     private static bool TryParseRange(string range, out int start, out int end)

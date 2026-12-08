@@ -69,6 +69,10 @@ The adapter points:
   **`Key` (0x17)** (named since Lumina 8; older enums lacked them, so they used to
   be matched by numeric byte). ironworks byte values live in `macro_kind.rs` —
   if Lumina renames/renumbers, revisit these.
+- Case macros (`Caps`, `Lower`, `Head`, `LowerHead`) map one char at a time
+  (`ToUpperInvariant`), where Rust's `to_uppercase` does full Unicode mapping: e.g.
+  German "ß" stays "ß" under `Caps` here but becomes "SS" in ironworks. Accepted —
+  these macros wrap names that practically never contain such characters.
 - Expression types map to Lumina `ExpressionType`: `LocalNumber`/`GlobalNumber`/
   `LocalString`/`GlobalString` (parameters, via `TryGetParameterExpression`);
   `GreaterThan(OrEqualTo)`/`LessThan(OrEqualTo)`/`Equal`/`NotEqual` (binary, via

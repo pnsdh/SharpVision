@@ -65,7 +65,14 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           # Catch up with anything pushed since checkout before reading <Version>.
+          before=$(git rev-parse HEAD)
           git pull --rebase --autostash origin main
+          # The build check above ran on the old main; if main moved, verify again so
+          # an unbuilt combination is never tagged (and released).
+          if [ "$(git rev-parse HEAD)" != "$before" ]; then
+            echo "main moved since checkout; rebuilding before tagging."
+            dotnet build SharpVision.csproj -c Release -nologo
+          fi
           version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' SharpVision.csproj)
           IFS=. read -r major minor patch <<< "$version"
           next="$major.$minor.$((patch + 1))"

@@ -1,3 +1,5 @@
+using System.Buffers;
+
 namespace SharpVision.Export;
 
 /// CSV output primitives shared by the sheet exporter: file paths, line writing,
@@ -32,9 +34,11 @@ public static class Csv
         writer.Write('\n');
     }
 
+    private static readonly SearchValues<char> NeedsQuoting = SearchValues.Create(",\"\n\r");
+
     private static string Escape(string value)
     {
-        if (value.IndexOfAny(new[] { ',', '"', '\n', '\r' }) < 0)
+        if (value.AsSpan().IndexOfAny(NeedsQuoting) < 0)
             return value;
         return "\"" + value.Replace("\"", "\"\"") + "\"";
     }

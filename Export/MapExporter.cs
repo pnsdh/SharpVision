@@ -48,7 +48,7 @@ public static class MapExporter
             var outputFilePath = Path.Combine(directoryPath, parts[0], $"{parts[0]}.{parts[1]}.jpg");
             if (!PathGuard.IsWithin(directoryPath, outputFilePath))
             {
-                Style.Error($"\nSkipped map {idString}: output path escapes the maps folder.");
+                ExportRun.Fail($"Skipped map {idString}: output path escapes the maps folder.");
                 return;
             }
             if (!overwrite && File.Exists(outputFilePath))
@@ -67,10 +67,10 @@ public static class MapExporter
 
             Directory.CreateDirectory(Path.Combine(directoryPath, parts[0])); // idempotent / thread-safe
 
-            var image = TexImage.GetImage(file);
+            using var image = TexImage.GetImage(file);
             if (image == null)
             {
-                Style.Error($"\nFailed to decode map {idString}");
+                ExportRun.Fail($"Failed to decode map {idString}");
                 return;
             }
 

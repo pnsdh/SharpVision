@@ -33,14 +33,29 @@ else
 fi
 
 pinned=$(git -C "$sub" rev-parse HEAD)
-mapfile -t candidates < <(git -C "$sub" rev-list --max-count="$max" "$pinned..origin/latest")
+# --first-parent: only commits on "latest" itself. On patch days upstream merges ver/*
+# branches into latest; walking into a merged branch could pick a commit that lacks
+# changes we already have (an older schema) when the merge itself doesn't build.
+mapfile -t candidates < <(git -C "$sub" rev-list --first-parent --max-count="$max" "$pinned..origin/latest")
+total=$(git -C "$sub" rev-list --first-parent --count "$pinned..origin/latest")
 
 if [ "${#candidates[@]}" -eq 0 ]; then
   echo "EXDSchema is already up to date."
   { echo "changed=false"; echo "skipped=0"; echo "blocked=false"; } >> "$out"
   exit 0
 fi
-echo "${#candidates[@]} new EXDSchema commit(s) since $(git -C "$sub" rev-parse --short "$pinned")."
+echo "$total new EXDSchema commit(s) since $(git -C "$sub" rev-parse --short "$pinned") (trying the newest ${#candidates[@]})."
+
+# Baseline: the current pin must build, or every candidate would "fail" for a reason
+# that isn't the schema's (main itself broken, a NuGet outage) and get blamed on
+# upstream. That is a real failure of this run.
+echo "::group::Baseline build with the current EXDSchema pin"
+if ! dotnet build SharpVision.csproj -c Release -nologo; then
+  echo "::endgroup::"
+  echo "::error::The project does not build even with the current EXDSchema pin; not a schema problem. Fix main (or retry if it was a transient restore failure)."
+  exit 1
+fi
+echo "::endgroup::"
 
 short() { git -C "$sub" rev-parse --short "$1"; }
 line() { git -C "$sub" log -1 --format='%h (%cs) %s' "$1"; }
@@ -95,7 +110,10 @@ done
 # Nothing newer builds: stay put. Not a failure — the tracking issue reports it once
 # instead of a failed run (and a mail) every day.
 git -C "$sub" checkout -q "$pinned"
-echo "::warning::None of the ${#candidates[@]} newer EXDSchema commits builds; staying at $(short "$pinned") until fixed upstream (or the Lumina.Excel generator is updated)."
+echo "::warning::None of the ${#candidates[@]} newest EXDSchema commits builds; staying at $(short "$pinned") until fixed upstream (or the Lumina.Excel generator is updated)."
+if [ "$total" -gt "${#candidates[@]}" ]; then
+  echo "::warning::Only the newest ${#candidates[@]} of $total new commits were tried (MAX_CANDIDATES); an older one might build — bump the pin by hand if this persists."
+fi
 { echo "changed=false"; echo "skipped=${#candidates[@]}"; echo "blocked=true"; } >> "$out"
 write_report "${#candidates[@]}" "$pinned"
 exit 0

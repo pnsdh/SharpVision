@@ -22,3 +22,7 @@ obj/
 
 # Local notes / drafts (e.g. upstream bug reports) — not part of the project
 reports/
+
+# Publish / release packaging output
+publish/
+dist/

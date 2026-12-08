@@ -408,6 +408,11 @@ public static class SeStringEvaluator
         uint targetHour = args.EvalU32(state);
         uint? targetWeekday = args.TryEvalU32(state, out var wd) ? wd : null;
 
+        // ironworks' `replace_hour` rejects an hour outside 0-23 (InvalidMacro): leave
+        // the time unchanged rather than rolling into the next day.
+        if (targetHour > 23)
+            return;
+
         var dt = DateTimeOffset.FromUnixTimeSeconds(state.Time).UtcDateTime;
         int dayOffset = 0;
 
@@ -422,8 +427,9 @@ public static class SeStringEvaluator
         if (targetHour < (uint)dt.Hour && dayOffset <= 0)
             dayOffset += 1;
 
+        // Like `replace_hour`: only the hour changes; minutes and seconds are kept.
         dt = dt.AddDays(dayOffset);
-        dt = dt.Date.AddHours(targetHour);
+        dt = dt.AddHours((int)targetHour - dt.Hour);
         state.Time = (uint)new DateTimeOffset(dt, TimeSpan.Zero).ToUnixTimeSeconds();
     }
 

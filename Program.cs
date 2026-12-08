@@ -43,7 +43,10 @@ class Program
                 AppOptions? fromMenu;
                 try
                 {
-                    fromMenu = InteractiveMenu.Run(string.IsNullOrEmpty(options.SqpackPath) ? null : options.SqpackPath);
+                    fromMenu = InteractiveMenu.Run(string.IsNullOrEmpty(options.SqpackPath) ? null : options.SqpackPath,
+                        options.LanguageProbe, out bool menuFailed);
+                    if (fromMenu == null)
+                        return menuFailed ? 1 : 0; // an invalid preset is an error; backing out is not
                 }
                 catch (EndOfStreamException)
                 {
@@ -51,8 +54,6 @@ class Program
                     Console.Error.WriteLine("Interactive menu needs a console. Pass a sqpack path and command instead (see --help).");
                     return 1;
                 }
-                if (fromMenu == null)
-                    return 0; // user aborted the menu — not an error
                 options = fromMenu;
                 break;
         }
@@ -69,7 +70,7 @@ class Program
         // diff works on already-extracted output files only — handle it before any
         // sqpack/GameData load so it starts instantly.
         if (options.Target == ExtractTarget.Diff)
-            return DiffRunner.Run(options) ? 0 : 1;
+            return DiffRunner.Run(options);
 
         switch (options.Target)
         {
@@ -92,7 +93,7 @@ class Program
 
         // Auto-detect which candidate languages this sqpack ships (optionally
         // restricted to the languages the user requested).
-        var languages = LanguageDetection.Detect(options.SqpackPath, options.Languages, options.LanguageProbe);
+        var languages = LanguageDetection.Detect(options.SqpackPath, options.Languages, options.LanguageProbe, out var clientCodes);
         if (languages.Count == 0)
         {
             if (options.Languages != null)
@@ -102,21 +103,27 @@ class Program
             return 1;
         }
 
-        // The first available language is the "primary" used for language-neutral
-        // assets (icons, maps, loading) and the icon-path prefix.
+        // The first available language is the "primary" GameData used to read
+        // language-neutral assets (icons, maps, loading).
         var primary = languages[0];
         var codes = languages.Select(l => l.Code).ToList();
+
+        // Icons with text have per-language variants (ui/icon/.../<lang>/), but icons/
+        // is one shared folder: always take the client's own first language, never the
+        // --lang filter, so `--lang ja` can't fill icons/ with a different language's
+        // variants than every other run (and fake icon changes in a version diff).
+        string iconLang = clientCodes[0] + "/";
 
         // All output goes under output/<region>/<client version>/ so runs against
         // different clients/versions never overwrite each other (KR/Global now share
         // a version string, so the region is what keeps them apart).
-        Output.Configure(Region.Slug(codes), GameVersion.BaseVersion(primary.Gd));
+        Output.Configure(Region.Slug(clientCodes), GameVersion.BaseVersion(primary.Gd));
 
         // The interactive menu already shows the client version + languages right
         // after the install is picked (it carries a probe). For the CLI path (which
         // carries a probe only from `auto:<region>`), show it here once loaded.
         if (options.LanguageProbe == null || !options.Interactive)
-            ClientInfo.Print(primary.Gd, codes);
+            ClientInfo.Print(primary.Gd, clientCodes);
 
         // csv --sheets: check the names against the client's sheet list before writing
         // anything, so a typo fails the run instead of being silently skipped.
@@ -145,7 +152,7 @@ class Program
                 if (!DiskGuard.Tripped) MapExporter.Export(primary.Gd, options.Overwrite);
                 if (!DiskGuard.Tripped) LoadingImageExporter.Export(primary.Gd, options.Overwrite);
                 if (!DiskGuard.Tripped) SoundExporter.Export(primary.Gd, options.Overwrite, SoundSource.All);
-                if (!DiskGuard.Tripped) IconExporter.ExportIcons(options.IconStart, options.IconEnd, primary.Gd, options.Overwrite, $"{primary.Code}/", options.IconKind);
+                if (!DiskGuard.Tripped) IconExporter.ExportIcons(options.IconStart, options.IconEnd, primary.Gd, options.Overwrite, iconLang, options.IconKind);
                 break;
 
             case ExtractTarget.Csv:
@@ -164,7 +171,7 @@ class Program
                 break;
 
             case ExtractTarget.Icons:
-                IconExporter.ExportIcons(options.IconStart, options.IconEnd, primary.Gd, options.Overwrite, $"{primary.Code}/", options.IconKind);
+                IconExporter.ExportIcons(options.IconStart, options.IconEnd, primary.Gd, options.Overwrite, iconLang, options.IconKind);
                 break;
 
             case ExtractTarget.Maps:
@@ -181,6 +188,17 @@ class Program
         }
 
         DiskGuard.ReportIfTripped();
-        return DiskGuard.Tripped ? 1 : 0; // out-of-disk during extraction is a failure
+        if (DiskGuard.Tripped)
+            return 1; // out-of-disk during extraction is a failure
+
+        // Items that failed for good (each already logged): the run finished, but its
+        // output is incomplete. A distinct code so scripts can tell it from a run that
+        // couldn't start (1).
+        if (ExportRun.Failures > 0)
+        {
+            Style.Error($"\n{ExportRun.Failures} item(s) failed to export (see the errors above); the output is incomplete.");
+            return 2;
+        }
+        return 0;
     }
 }

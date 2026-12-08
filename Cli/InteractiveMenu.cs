@@ -10,18 +10,19 @@ public static class InteractiveMenu
 {
     private enum MenuMode { Extract, Diff }
 
-    public static AppOptions? Run(string? presetPath)
+    /// Returns the options to run, or null when there is nothing to run. Then
+    /// <paramref name="failed"/> tells an error (an invalid preset path: exit non-zero)
+    /// from the user backing out or there being nothing to do (exit 0).
+    /// <paramref name="presetProbe"/> is an already-read probe of the preset path (from
+    /// `auto:<region>`), reused instead of loading the sqpack again.
+    public static AppOptions? Run(string? presetPath, LanguageDetection.Probe? presetProbe, out bool failed)
     {
+        failed = false;
+
         // With no preset path, first choose extract vs diff. A preset path means the
         // user already pointed at a client (sqpack), so skip straight to extraction.
-        if (string.IsNullOrWhiteSpace(presetPath))
-        {
-            var mode = ChooseMode();
-            if (mode == null)
-                return null;
-            if (mode == MenuMode.Diff)
-                return ChooseDiff();
-        }
+        if (string.IsNullOrWhiteSpace(presetPath) && ChooseMode() == MenuMode.Diff)
+            return ChooseDiff();
 
         // Resolve the sqpack and, from its actual data, the languages it ships.
         // The probe carries the loaded GameData so detection can reuse it later.
@@ -34,6 +35,10 @@ public static class InteractiveMenu
                 return null;
             (sqpack, probe) = chosen.Value;
         }
+        else if (presetProbe != null)
+        {
+            (sqpack, probe) = (presetPath, presetProbe);
+        }
         else
         {
             Console.WriteLine("Reading client data...");
@@ -42,6 +47,7 @@ public static class InteractiveMenu
             {
                 Style.Error($"'{presetPath}' is not a valid FFXIV sqpack folder.");
                 Console.Error.WriteLine(@"Point it at the game's 'sqpack' folder (or its install root), e.g. ...\FINAL FANTASY XIV\game\sqpack.");
+                failed = true;
                 return null;
             }
             (sqpack, probe) = resolved.Value;
@@ -55,10 +61,7 @@ public static class InteractiveMenu
             ClientInfo.Print(probe.Gd, probe.Codes);
 
         var target = ChooseTarget();
-        if (target == null)
-            return null;
-
-        var options = new AppOptions { SqpackPath = sqpack, Target = target.Value, LanguageProbe = probe, Interactive = true };
+        var options = new AppOptions { SqpackPath = sqpack, Target = target, LanguageProbe = probe, Interactive = true };
 
         // Languages only affect sheets; icons/maps/loading are language-neutral.
         // Ask only when the client actually ships more than one language (the
@@ -82,7 +85,7 @@ public static class InteractiveMenu
         return options;
     }
 
-    private static MenuMode? ChooseMode()
+    private static MenuMode ChooseMode()
     {
         Console.WriteLine();
         Style.Heading("What do you want to do?");
@@ -110,7 +113,10 @@ public static class InteractiveMenu
 
         string region = regions.Count == 1 ? regions[0] : ChooseFromList("Select a region:", regions);
 
+        // Only real version folders (a stray or "unknown" folder would sort last and be
+        // taken for the newest); the fixed-width names sort chronologically.
         var versions = Directory.GetDirectories(region)
+            .Where(d => GameVersion.IsVersionName(Path.GetFileName(d)))
             .OrderBy(Path.GetFileName, StringComparer.Ordinal)
             .ToList();
         if (versions.Count < 2)
@@ -130,8 +136,15 @@ public static class InteractiveMenu
 
         int oldDefault = versions.Count - 1; // second newest
         int newDefault = versions.Count;     // newest
-        int oldIdx = AskNumber($"Old version # (Enter = {oldDefault})> ", 1, versions.Count, oldDefault);
-        int newIdx = AskNumber($"New version # (Enter = {newDefault})> ", 1, versions.Count, newDefault);
+        int oldIdx, newIdx;
+        while (true)
+        {
+            oldIdx = AskNumber($"Old version # (Enter = {oldDefault})> ", 1, versions.Count, oldDefault);
+            newIdx = AskNumber($"New version # (Enter = {newDefault})> ", 1, versions.Count, newDefault);
+            if (oldIdx < newIdx)
+                break;
+            Style.Warn("The old version must be older than the new one; pick again.");
+        }
 
         return new AppOptions
         {
@@ -229,7 +242,10 @@ public static class InteractiveMenu
     // its real data. Returns null if neither is a valid client.
     private static (string Path, LanguageDetection.Probe? Probe)? ResolveSqpack(string input)
     {
-        foreach (var candidate in new[] { input, Path.Combine(input, "game", "sqpack") })
+        // The sqpack under an install root / game folder (as detection resolves it),
+        // else the input itself (a copied sqpack folder may be named differently).
+        var candidates = new[] { GamePathFinder.ToSqpack(input), input }.OfType<string>().Distinct();
+        foreach (var candidate in candidates)
         {
             if (!Directory.Exists(candidate))
                 continue;
@@ -244,7 +260,7 @@ public static class InteractiveMenu
     private static string RegionDisplay(IReadOnlyList<string> codes) =>
         codes.Count == 0 ? "Unknown" : $"{Region.Name(codes)} ({string.Join(",", codes)})";
 
-    private static ExtractTarget? ChooseTarget()
+    private static ExtractTarget ChooseTarget()
     {
         Console.WriteLine();
         Style.Heading("What do you want to extract?");
@@ -262,8 +278,7 @@ public static class InteractiveMenu
             3 => ExtractTarget.Icons,
             4 => ExtractTarget.Maps,
             5 => ExtractTarget.Loading,
-            6 => ExtractTarget.Sound,
-            _ => null,
+            _ => ExtractTarget.Sound, // 6 (AskNumber bounds the input to 1-6)
         };
     }
 

@@ -107,7 +107,7 @@ public static class SeStringDump
                 continue;
             var d = raw.Data;
             var entries = ScdReader.Read(d);
-            if (entries.Any(e => e.Output != null))
+            if (entries.Any(e => e.Decode() != null))
                 continue; // produced playable audio -> not skipped
 
             shown++;

@@ -10,6 +10,7 @@ internal sealed class TreeDiff
     public List<string> Added { get; } = new();
     public List<string> Removed { get; } = new();
     public List<string> Changed { get; } = new();
+    public List<string> Failed { get; } = new(); // "rel: error" for files that couldn't be compared
 }
 
 /// Compares two folders as opaque file trees: which files were added, removed, or
@@ -30,15 +31,26 @@ internal static class FileTreeDiff
         if (common.Count > 0)
         {
             var changed = new ConcurrentBag<string>();
+            var failed = new ConcurrentBag<string>();
             using var progress = new Progress($"diff {label}", common.Count);
             Parallel.ForEach(common, DiffFs.Parallel, rel =>
             {
                 progress.Tick();
-                if (!ContentEqual(oldFiles[rel], newFiles[rel]))
-                    changed.Add(rel);
+                // One unreadable/locked file must not abort the whole diff; it is
+                // reported as failed instead.
+                try
+                {
+                    if (!ContentEqual(oldFiles[rel], newFiles[rel]))
+                        changed.Add(rel);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    failed.Add($"{rel}: {ex.Message}");
+                }
             });
             result.Changed.AddRange(changed);
             result.Changed.Sort(StringComparer.OrdinalIgnoreCase);
+            result.Failed.AddRange(failed.Order(StringComparer.OrdinalIgnoreCase));
         }
         return result;
     }

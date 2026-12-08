@@ -42,7 +42,7 @@ public static class LoadingImageExporter
             var outputFilePath = Path.Combine(directoryPath, fileString + ".jpg");
             if (!PathGuard.IsWithin(directoryPath, outputFilePath))
             {
-                Style.Error($"\nSkipped loading image {fileString}: output path escapes the folder.");
+                ExportRun.Fail($"Skipped loading image {fileString}: output path escapes the folder.");
                 return;
             }
             if (!overwrite && File.Exists(outputFilePath))
@@ -56,10 +56,10 @@ public static class LoadingImageExporter
             if (file == null)
                 return;
 
-            var image = TexImage.GetImage(file);
+            using var image = TexImage.GetImage(file);
             if (image == null)
             {
-                Style.Error($"\nFailed to decode loading image {fileString}");
+                ExportRun.Fail($"Failed to decode loading image {fileString}");
                 return;
             }
 
