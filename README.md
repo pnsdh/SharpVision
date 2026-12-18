@@ -34,7 +34,7 @@ cd SharpVision
 dotnet build -c Release
 ```
 
-이미 받은 저장소를 갱신할 때는 서브모듈도 함께 맞춥니다: `git pull && git submodule update --init --recursive`. EXDSchema는 저장소가 매일 자동으로 최신화하므로(아래 [의존성](#의존성) 참고), 이렇게 받아서 다시 빌드하면 최신 게임 패치에 맞는 시트 타입을 쓰게 됩니다.
+이미 받은 저장소를 갱신할 때는 서브모듈도 함께 맞춥니다: `git pull && git submodule update --init --recursive`. EXDSchema는 저장소가 매일 자동으로 최신화하므로(아래 [의존성](#의존성) 참고), 이렇게 받아서 `dotnet build --no-incremental`로 다시 빌드하면 최신 게임 패치에 맞는 시트 타입을 쓰게 됩니다(MSBuild가 스키마 변경을 감지하지 못해, 그냥 빌드하면 이전 시트 타입이 그대로 남을 수 있음).
 
 빌드하면 실행 파일이 만들어집니다.
 

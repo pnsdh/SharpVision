@@ -46,16 +46,11 @@ if [ "${#candidates[@]}" -eq 0 ]; then
 fi
 echo "$total new EXDSchema commit(s) since $(git -C "$sub" rev-parse --short "$pinned") (trying the newest ${#candidates[@]})."
 
-# Baseline: the current pin must build, or every candidate would "fail" for a reason
-# that isn't the schema's (main itself broken, a NuGet outage) and get blamed on
-# upstream. That is a real failure of this run.
-echo "::group::Baseline build with the current EXDSchema pin"
-if ! dotnet build SharpVision.csproj -c Release -nologo; then
-  echo "::endgroup::"
-  echo "::error::The project does not build even with the current EXDSchema pin; not a schema problem. Fix main (or retry if it was a transient restore failure)."
-  exit 1
-fi
-echo "::endgroup::"
+# --no-incremental is essential: the Lumina.Excel generator reads the schema .yml files
+# itself, so MSBuild doesn't see them change. After one successful build, an incremental
+# build of any other schema commit skips the compile and "succeeds" without testing it
+# (that is how the broken a1e24a0 got pinned and tagged v1.2.1).
+build() { dotnet build SharpVision.csproj -c Release -nologo --no-incremental; }
 
 short() { git -C "$sub" rev-parse --short "$1"; }
 line() { git -C "$sub" log -1 --format='%h (%cs) %s' "$1"; }
@@ -89,7 +84,7 @@ for i in "${!candidates[@]}"; do
   c=${candidates[$i]}
   git -C "$sub" checkout -q "$c"
   echo "::group::Build with EXDSchema $(line "$c")"
-  if dotnet build SharpVision.csproj -c Release -nologo 2>&1 | tee "$buildlog.try"; then
+  if build 2>&1 | tee "$buildlog.try"; then
     echo "::endgroup::"
     echo "Now at $(line "$c")"
     { echo "changed=true"; echo "skipped=$i"; } >> "$out"
@@ -107,9 +102,21 @@ for i in "${!candidates[@]}"; do
   echo "EXDSchema $(line "$c") does not build; trying the previous commit."
 done
 
-# Nothing newer builds: stay put. Not a failure — the tracking issue reports it once
-# instead of a failed run (and a mail) every day.
+# Nothing newer builds: go back to the pin, and check that the pin itself still builds.
+# If it doesn't, the cause isn't the new commits (main itself broken, a NuGet outage), so
+# fail the run instead of blaming upstream. Checked last, not first, so that a broken pin
+# can still be repaired by a newer commit that builds.
 git -C "$sub" checkout -q "$pinned"
+echo "::group::Baseline build with the current EXDSchema pin"
+if ! build; then
+  echo "::endgroup::"
+  echo "::error::The project does not build with the current EXDSchema pin either; not (only) an upstream problem. Fix main, or retry if it was a transient restore failure."
+  exit 1
+fi
+echo "::endgroup::"
+
+# The pin builds: stay put. Not a failure — the tracking issue reports it once instead
+# of a failed run (and a mail) every day.
 echo "::warning::None of the ${#candidates[@]} newest EXDSchema commits builds; staying at $(short "$pinned") until fixed upstream (or the Lumina.Excel generator is updated)."
 if [ "$total" -gt "${#candidates[@]}" ]; then
   echo "::warning::Only the newest ${#candidates[@]} of $total new commits were tried (MAX_CANDIDATES); an older one might build — bump the pin by hand if this persists."
